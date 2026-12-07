@@ -1,3 +1,8 @@
+# RUB Faculty Connect — AFM 2027 Dashboard
+
+A dashboard for the Annual Faculty Meet (AFM) 2027 at Sherubtse College, Royal University of Bhutan. It supports participant registration data exploration, faculty networking, collaborator matching, interest discovery, and networking passport activities.
+
+## Run it
 # RUB Faculty Connect — AFM 2027 dashboard (registration data)
 
 ## Run it
