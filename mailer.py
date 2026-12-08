@@ -87,3 +87,27 @@ def send(settings, msg):
     except (OSError, TimeoutError) as e:
         raise MailError("Couldn't reach the mail server. Try again later, or use the download buttons "
                         "instead.") from e
+
+
+def build_followup(settings, to_name, to_address, people, attachments):
+    """The after-the-meet email. people = [(name, college, follow-up tag, note), ...]."""
+    msg = EmailMessage()
+    msg["Subject"] = "Your follow-up list from the Annual Faculty Meet 2027"
+    msg["From"] = formataddr((settings["from_name"], settings["from_address"]))
+    msg["To"] = formataddr((to_name, to_address))
+    if settings["reply_to"]:
+        msg["Reply-To"] = settings["reply_to"]
+    todo = [p for p in people if p[2] or p[3]]
+    lines = "\n".join(f"  - {n}, {c}" + (f": {tag}" if tag else "") + (f" ({note})" if note else "")
+                      for n, c, tag, note in todo[:20]) or "  (you did not add any follow-up notes)"
+    msg.set_content(
+        f"Dear {to_name},\n\n"
+        f"Thank you for joining the Annual Faculty Meet 2027. You met, saved or agreed to meet {len(people)} "
+        f"colleague(s). Their contact details, with your notes, are in the attached Excel and PDF files.\n\n"
+        f"Your follow-up notes:\n{lines}\n\n"
+        f"A short message in the first week is the best way to turn a good conversation into a collaboration.\n\n"
+        f"RUB Faculty Connect\n")
+    for filename, mime, data in attachments:
+        maintype, subtype = mime.split("/", 1)
+        msg.add_attachment(data, maintype=maintype, subtype=subtype, filename=filename)
+    return msg

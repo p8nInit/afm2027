@@ -3,15 +3,17 @@ RUB Faculty Connect — Annual Faculty Meet 2027 (registration data)
 
 Run with:   streamlit run app.py
 
-Pages: Overview · Find collaborators · Explore interests · Networking passport · Skills landscape · Registrations
-Data:  live Google Sheet or the simulated sample (chosen in the sidebar; see data.py)
+Pages: Overview · Find collaborators · Explore interests · Meet-ups · Collaboration board · Networking passport · My space · Skills landscape · Registrations
+Data:  the live Google Sheet when it is set up in secrets.toml, otherwise the registration CSV next to app.py
 Files: cleaning.py (tidying), matching.py (who should meet whom), ui.py + style.css (look), data.py (sources)
 """
 import base64
 from datetime import datetime
 import hmac
 import re
+import time
 from collections import Counter
+from types import SimpleNamespace
 from uuid import uuid4
 from html import escape
 from pathlib import Path
@@ -24,7 +26,10 @@ import data
 import export
 import mailer
 import matching
+import extra_pages
 import passport
+import social
+import translations
 import network
 from ui import (
     BLUE,
@@ -84,10 +89,7 @@ def load_scores(fingerprint, _pool):
 
 def page_notes():
     """Banners shown at the top of every page."""
-    info = st.session_state["info"]
-    if info["source"] == "Synthetic sample":
-        html('<div class="synthetic">⚠️ <b>Simulated data</b> — for testing and dashboard development '
-             'only. These are not real RUB registrations.</div>')
+    return                                                  # nothing to show now; kept so every page can call it
 
 
 def filter_note():
@@ -291,17 +293,38 @@ def page_skills():
 
 
 # ====================================================================== People cards, shortlist, introductions
+def saved_ids():
+    """The shortlist: people saved in this visit, plus (once the person has picked their name) their earlier saves."""
+    ids = list(st.session_state.get("shortlist", []))
+    me_pid = st.session_state.get("me_pid")
+    if me_pid:
+        ids += [p for p in social.saved_by(events().rows(), me_pid) if p not in ids]
+    return ids
+
+
 def toggle_save(pid):
     saved = st.session_state.setdefault("shortlist", [])
-    if pid in saved:
-        saved.remove(pid)
-    else:
+    adding = pid not in saved_ids()
+    if adding and pid not in saved:
         saved.append(pid)
+    elif not adding and pid in saved:
+        saved.remove(pid)
+    me_pid = st.session_state.get("me_pid")
+    if me_pid:                                              # remembered, so it is still there tomorrow
+        events().add("save", me_pid, pid, "1" if adding else "0")
+
+
+def clear_shortlist():
+    me_pid = st.session_state.get("me_pid")
+    for pid in saved_ids():
+        if me_pid:
+            events().add("save", me_pid, pid, "0")
+    st.session_state["shortlist"] = []
 
 
 def save_button(person, ctx):
-    """Star a person. The shortlist lives in this browser session only."""
-    saved = person["pid"] in st.session_state.get("shortlist", [])
+    """Star a person. Saved people are collected under My space."""
+    saved = person["pid"] in saved_ids()
     st.button("★ Saved" if saved else "☆ Save to shortlist", key=f"save_{ctx}_{person['pid']}",
               on_click=toggle_save, args=(person["pid"],))
 
@@ -330,9 +353,10 @@ def person_card(person, ctx, tags="", note=""):
     html(f"""
 <div class="m-name">{escape(person['name'])}</div>
 <div class="m-role">{escape(person['designation'])} · {escape(person['department'])}<br>{escape(person['institution'])}</div>{role_chips(person)}{note}
-<div style="margin-top:10px">{tags}</div>
+<div style="margin-top:10px">{tags}</div>{extra_pages.profile_html(profile_map().get(person['pid']))}
 <div class="contact">{contact_line(person, with_preference=True)}</div>""")
     save_button(person, ctx)
+    extra_pages.request_button(NAV, person["pid"], f"meet_{ctx}_{person['pid']}")
 
 
 # ====================================================================== Page 3: Find collaborators
@@ -341,7 +365,8 @@ def match_card(rank, them, value, top_score, me, vectorizer):
     why = "".join(f'<p class="why"><b>{label}:</b> {escape(text)}</p>'
                   for label, text in matching.reasons(me, them, vectorizer))
     mutual = '<span class="badge">Mutual</span>' if matching.is_mutual(me, them) else ""
-    body = why + intro_links(me, them) + f'<div class="contact">{contact_line(them, with_preference=True)}</div>'
+    body = (why + extra_pages.profile_html(profile_map().get(them["pid"])) + intro_links(me, them)
+            + f'<div class="contact">{contact_line(them, with_preference=True)}</div>')
     html(f"""
 <div class="m-head">
   <div><span class="rank">{rank}</span><span class="m-name">{escape(them['name'])}</span>{mutual}
@@ -351,11 +376,14 @@ def match_card(rank, them, value, top_score, me, vectorizer):
 <div class="bar"><div style="width:{max(6, percent):.0f}%"></div></div>
 {body}""")
     save_button(them, "match")
+    extra_pages.request_button(NAV, them["pid"], f"meet_match_{them['pid']}")
 
 
 def match_person(pool, score, vectorizer):
     with card():
         c1, c2 = st.columns([1, 2], gap="medium")
+        if "match_person" not in st.session_state and st.session_state.get("me_label") in set(pool["label"]):
+            st.session_state["match_person"] = st.session_state["me_label"]
         college = c1.selectbox("College", ["All colleges"] + sorted(pool["institution"].unique()),
                                key="match_college")
         people = pool if college == "All colleges" else pool[pool["institution"] == college]
@@ -375,6 +403,7 @@ def match_person(pool, score, vectorizer):
 
     i = int(pool.index[pool["label"] == choice][0])
     me = pool.iloc[i]
+    st.session_state["me_label"], st.session_state["me_pid"] = choice, me["pid"]      # the other pages remember you
     with card():
         html(f"""
 <div class="m-name big">{escape(me['name'])}</div>
@@ -496,7 +525,7 @@ CONTACT_WIDTHS = (1.4, 1.6, 1.7, 1.1, 2.7, 1.1, 1.0)
 
 
 def shortlist_tab(pool):
-    saved = [p for p in st.session_state.get("shortlist", []) if p in set(pool["pid"])]
+    saved = [p for p in saved_ids() if p in set(pool["pid"])]
     if not saved:
         st.caption("Tap **☆ Save to shortlist** on any person's card and they will appear here, "
                    "with their contact details, ready to download.")
@@ -504,18 +533,19 @@ def shortlist_tab(pool):
     table = pool.set_index("pid").loc[saved].reset_index()
     table = table[["name", "institution", "department", "designation", "email", "phone_number", "contact_pref"]]
     table.columns = ["Name", "College", "Department", "Designation", "Email", "Mobile", "Preferred contact"]
-    st.caption(f"**{len(table)}** saved · kept only while this page stays open, so download it before you leave.")
+    st.caption(f"**{len(table)}** saved · find them again, with notes, under **My space**.")
     st.dataframe(table, width="stretch", hide_index=True)
     xlsx = excel_file(table, "My contacts", notes=True)
     pdf = pdf_file(table, "My contacts", CONTACT_WIDTHS, notes=True,
                    subtitle=f"{len(table)} people saved at the Annual Faculty Meet 2027")
-    c1, c2, c3 = st.columns(3, gap="small")
+    c1, c2, c3, c4 = st.columns(4, gap="small")
     c1.download_button("Download as Excel", xlsx, "my_afm2027_contacts.xlsx", XLSX,
                        icon=":material/table:", width="stretch")
     c2.download_button("Download as PDF", pdf, "my_afm2027_contacts.pdf", "application/pdf",
                        icon=":material/picture_as_pdf:", width="stretch")
-    c3.button("Clear shortlist", icon=":material/close:", width="stretch",
-              on_click=lambda: st.session_state.update(shortlist=[]))
+    c3.download_button("Save to phone", social.vcards(pool.set_index("pid", drop=False).loc[saved]),
+                       "afm2027_contacts.vcf", "text/vcard", icon=":material/contacts:", width="stretch")
+    c4.button("Clear shortlist", icon=":material/close:", width="stretch", on_click=clear_shortlist)
     email_my_list(table, xlsx, pdf)
 
 
@@ -546,7 +576,7 @@ def email_my_list(table, xlsx, pdf):
     registered = registered[registered["email"] != ""].drop_duplicates("email").set_index("email")["name"]
     # prefill with the person's own address when they already picked their name on "Match me"
     pool = consenting()
-    picked = pool[pool["label"] == st.session_state.get("match_person")]
+    picked = pool[pool["label"] == (st.session_state.get("me_label") or st.session_state.get("match_person"))]
     prefill = picked["email"].iloc[0] if len(picked) else ""
 
     with st.expander("Email this list to me", icon=":material/mail:"):
@@ -649,7 +679,7 @@ def page_match():
     if loaded is None:
         return
     pool, score, vectorizer, _ = loaded
-    n_saved = len([p for p in st.session_state.get("shortlist", []) if p in set(pool["pid"])])
+    n_saved = len([p for p in saved_ids() if p in set(pool["pid"])])
     tab_person, tab_expert, tab_saved, tab_dir = st.tabs(
         ["Match me", "Find an expert", f"My shortlist ({n_saved})", "Directory"])
     with tab_person:
@@ -714,6 +744,86 @@ def page_explore():
         match_topic(pool, vectorizer, interest_vectors)
     with tab_map:
         interest_network(dataset())
+
+
+# ====================================================================== Shared by the meet-up, board and My space pages
+@st.cache_resource
+def _events(db_path, sheet_id, tab):
+    """Meet-ups, notes, tables and posts go to a Google Sheet tab when [passport] sheet_id is set, else a local file."""
+    if sheet_id:
+        return social.SheetEvents(social.open_events_sheet(st.secrets["gcp_service_account"], sheet_id, tab))
+    return social.SQLiteEvents(db_path)
+
+
+def events():
+    cfg = dict(secret_value("passport") or {})
+    return _events(str(cfg.get("events_db") or Path(__file__).parent / "social.db"),
+                   cfg.get("sheet_id"), cfg.get("events_worksheet") or "events")
+
+
+def profile_map():
+    """{pid: research profile}, re-read at most every few seconds."""
+    cached = st.session_state.get("_profiles")
+    if cached and time.time() - cached[0] < 5:
+        return cached[1]
+    found = social.profiles(events().rows())
+    st.session_state["_profiles"] = (time.time(), found)
+    return found
+
+
+def goto(key):
+    st.switch_page(PAGE[key])
+
+
+NAV = SimpleNamespace(goto=goto)
+CONTACT_PDF_WIDTHS = (1.5, 1.7, 1.5, 2.3, 1.2, 1.4, 2.3)
+
+
+def extra_env():
+    """What the extra pages need from this file (see extra_pages.py)."""
+    pool = consenting()
+    session = st.session_state.setdefault("session_id", uuid4().hex)
+
+    def limit(key, how_many):
+        return stamp_limiter().allow(f"{key}:{session}", how_many)
+
+    return SimpleNamespace(
+        pool=pool, events=events(), stamps=passport_context()[3], limit=limit, goto=goto,
+        intro_links=intro_links, role_chips=role_chips, shortlist=saved_ids,
+        excel=lambda table, sheet: excel_file(table, sheet),
+        pdf=lambda table, title, subtitle: pdf_file(table, title, CONTACT_PDF_WIDTHS, subtitle=subtitle),
+        email_list=email_my_list,
+        scores=lambda: (lambda r: None if r is None else (r[0], r[1], r[2], r[3]))(pool_and_scores_quiet()))
+
+
+def pool_and_scores_quiet():
+    pool = consenting()
+    if len(pool) < 2:
+        return None
+    score, vectorizer, interest_vectors = load_scores(st.session_state["info"]["fingerprint"], pool)
+    return pool, score, vectorizer, interest_vectors
+
+
+def ready():
+    if len(consenting()) < 2:
+        st.info("This page needs at least two participants who agreed to share their profile.")
+        return False
+    return True
+
+
+def page_meet():
+    if ready():
+        extra_pages.page_meet(extra_env())
+
+
+def page_board():
+    if ready():
+        extra_pages.page_board(extra_env())
+
+
+def page_myspace():
+    if ready():
+        extra_pages.page_myspace(extra_env())
 
 
 # ====================================================================== Page: Networking passport
@@ -904,18 +1014,9 @@ def page_passport():
         st.session_state["passport_prefill_used"] = True
         st.info("You opened a passport QR code. Pick your name below, then press **Stamp my passport**.")
 
-    with card():
-        c1, c2 = st.columns([1, 2], gap="medium")
-        college = c1.selectbox("College", ["All colleges"] + sorted(pool["institution"].unique()), key="passport_college")
-        people = pool if college == "All colleges" else pool[pool["institution"] == college]
-        choice = c2.selectbox("Your name", people["label"].tolist(), index=None, key="passport_person",
-                              placeholder="Enter your name to open your passport")
-    if choice is None:
-        st.caption("Pick your name to see your QR code and your stamps. Only participants who agreed to "
-                   "share their profile have a passport.")
+    me = extra_pages.pick_me(pool, "Pick your name to see your QR code and your stamps.")
+    if me is None:
         return
-
-    me = pool[pool["label"] == choice].iloc[0]
     colleges = sorted(pool["institution"].unique())
     met = passport.met_people(store.pairs(), me["pid"], by_pid)
     earned = passport.badges(me, met, len(colleges))
@@ -924,66 +1025,76 @@ def page_passport():
            ("Badges", f'{sum(b["earned"] for b in earned)}<small> / {len(earned)}</small>', "earned"),
            ("Level", passport.level(len(met)), "")])
 
-    left, right = st.columns(2, gap="medium")
-    with left, card():
-        code, base = codes[me["pid"]], app_base_url()
-        card_header("Your QR code", "Show it to a colleague you have just met. When they scan it, you both get a stamp.")
-        payload = f"{base}/passport?stamp={code}" if base else code
-        html(f'<div class="qr-box"><div class="qr-id"><div class="qr-name">{escape(me["name"])}</div>'
-             f'<div class="qr-title">{escape(me["designation"])} · {escape(me["department"])}</div>'
-             f'<div class="qr-college">{escape(me["institution"])}</div></div>'
-             f'{qr_image(payload)}<div class="qr-code">{code}</div>'
-             f'<div class="qr-note">or read this code out</div></div>')
-        st.caption("A phone's camera app opens the dashboard with your code filled in, or they can use the "
-                   "**Scan** switch on this page." if base else
-                   "Colleagues scan this with the **Scan** switch on this page.")
-    with right, card():
-        card_header("Stamp a colleague's passport", "Only one of you needs to scan. The stamp appears in both passports.")
-        if scanner_available():
-            if st.toggle("Scan a QR code with the camera", key="passport_scan"):
+    tab_pass, tab_bingo, tab_board = st.tabs(["My passport", "Bingo", "Leaderboard"])
+    with tab_bingo:
+        extra_pages.bingo_tab(None, me, met)
+    with tab_board:
+        extra_pages.leaderboard_tab(SimpleNamespace(events=events(), stamps=store), me, events().rows(), by_pid)
+    with tab_pass:
+        left, right = st.columns(2, gap="medium")
+        with left, card():
+            code, base = codes[me["pid"]], app_base_url()
+            card_header("Your QR code", "Show it to a colleague you have just met. When they scan it, you both get a stamp.")
+            payload = f"{base}/passport?stamp={code}" if base else code
+            html(f'<div class="qr-box"><div class="qr-id"><div class="qr-name">{escape(me["name"])}</div>'
+                 f'<div class="qr-title">{escape(me["designation"])} · {escape(me["department"])}</div>'
+                 f'<div class="qr-college">{escape(me["institution"])}</div></div>'
+                 f'{qr_image(payload)}<div class="qr-code">{code}</div>'
+                 f'<div class="qr-note">or read this code out</div></div>')
+            st.caption("A phone's camera app opens the dashboard with your code filled in, or they can use the "
+                       "**Scan** switch on this page." if base else
+                       "Colleagues scan this with the **Scan** switch on this page.")
+        with right, card():
+            card_header("Stamp a colleague's passport", "Only one of you needs to scan. The stamp appears in both passports.")
+            scanning = scanner_available() and st.toggle("Scan a QR code with the camera", key="passport_scan")
+            if "passport_code" not in st.session_state and st.session_state.get("passport_prefill"):
+                st.session_state["passport_code"] = st.session_state["passport_prefill"]
+            with st.expander("Type a code instead", expanded=bool(st.session_state.get("passport_code"))):
+                st.text_input("Their connection code", key="passport_code", placeholder="e.g. K7P-4QX", max_chars=12)
+                st.button("Stamp my passport", icon=":material/approval:", on_click=do_stamp, args=(me["pid"],))
+            kind, text = st.session_state.pop("passport_result", (None, None))
+            if kind:
+                getattr(st, kind)(text)
+
+        if scanning:                                         # its own full-width card, so the camera view is large
+            with card():
+                card_header("Scan your colleague's QR code",
+                            "Hold the phone about an arm's length away, with the whole code in view, then tap Take Photo. The stamp is added automatically.")
                 n = st.session_state.get("passport_cam_n", 0)
-                st.camera_input("Point the camera at your colleague's QR code", key=f"passport_cam_{n}",
-                                on_change=scan_stamp, args=(me["pid"],), label_visibility="collapsed")
-                st.caption("Fill about a third of the picture with the QR code and hold steady. The camera works on "
-                           "https:// addresses and on localhost.")
-        if "passport_code" not in st.session_state and st.session_state.get("passport_prefill"):
-            st.session_state["passport_code"] = st.session_state["passport_prefill"]
-        with st.expander("Type a code instead", expanded=bool(st.session_state.get("passport_code"))):
-            st.text_input("Their connection code", key="passport_code", placeholder="e.g. K7P-4QX", max_chars=12)
-            st.button("Stamp my passport", icon=":material/approval:", on_click=do_stamp, args=(me["pid"],))
-        kind, text = st.session_state.pop("passport_result", (None, None))
-        if kind:
-            getattr(st, kind)(text)
+                with st.container(key="scan_area"):
+                    st.camera_input("Point the camera at your colleague's QR code", key=f"passport_cam_{n}",
+                                    on_change=scan_stamp, args=(me["pid"],), label_visibility="collapsed")
+                st.caption("Use the camera-switch icon if you see yourself. The camera works on https:// addresses and on localhost.")
 
-    with card():
-        card_header("College stamps", "One stamp for each college you have met someone from. Swipe sideways to see them all.")
-        html(stamp_grid(met, colleges))
+        with card():
+            card_header("College stamps", "One stamp for each college you have met someone from. Swipe sideways to see them all.")
+            html(stamp_grid(met, colleges))
 
-    with card():
-        card_header("Badges", "Challenges to try as you meet people. Swipe sideways to see them all.")
-        cells = []
-        for b in sorted(earned, key=lambda b: not b["earned"]):          # earned badges first
-            on = "on" if b["earned"] else ""
-            mark = "★" if b["earned"] else "☆"
-            progress = f' <span>{escape(b["progress"])}</span>' if b["progress"] and not b["earned"] else ""
-            cells.append(f'<div class="bdg {on}"><div class="b-mark">{mark}</div>'
-                         f'<div><div class="b-title">{escape(b["title"])}{progress}</div>'
-                         f'<div class="b-text">{escape(b["text"])}</div></div></div>')
-        cells = "".join(cells)
-        html(f'<div class="badgegrid slider">{cells}</div>')
+        with card():
+            card_header("Badges", "Challenges to try as you meet people. Swipe sideways to see them all.")
+            cells = []
+            for b in sorted(earned, key=lambda b: not b["earned"]):          # earned badges first
+                on = "on" if b["earned"] else ""
+                mark = "★" if b["earned"] else "☆"
+                progress = f' <span>{escape(b["progress"])}</span>' if b["progress"] and not b["earned"] else ""
+                cells.append(f'<div class="bdg {on}"><div class="b-mark">{mark}</div>'
+                             f'<div><div class="b-title">{escape(b["title"])}{progress}</div>'
+                             f'<div class="b-text">{escape(b["text"])}</div></div></div>')
+            cells = "".join(cells)
+            html(f'<div class="badgegrid slider">{cells}</div>')
 
-    passport_downloads(me, met, colleges, earned)
+        passport_downloads(me, met, colleges, earned)
 
-    with card():
-        card_header("Colleagues you have met")
-        if met.empty:
-            st.caption("No stamps yet. Meet a colleague and scan their QR code to get your first one.")
-        else:
-            table = met[["name", "institution", "designation", "met_at"]].copy()
-            table["met_at"] = table["met_at"].str[:16]
-            table.columns = ["Name", "College", "Designation", "Met at"]
-            st.dataframe(table, width="stretch", hide_index=True)
-            st.caption("To keep their contact details, find them under Find collaborators → Directory and save them.")
+        with card():
+            card_header("Colleagues you have met")
+            if met.empty:
+                st.caption("No stamps yet. Meet a colleague and scan their QR code to get your first one.")
+            else:
+                table = met[["name", "institution", "designation", "met_at"]].copy()
+                table["met_at"] = table["met_at"].str[:16]
+                table.columns = ["Name", "College", "Designation", "Met at"]
+                st.dataframe(table, width="stretch", hide_index=True)
+                st.caption("To keep their contact details, find them under Find collaborators → Directory and save them.")
 
 
 # ====================================================================== Page 5: Registrations
@@ -1045,6 +1156,26 @@ def page_responses():
 st.set_page_config(page_title="RUB Faculty Connect", page_icon="🤝", layout="wide")
 load_css()
 
+# Home-screen icon and colours for "Add to Home Screen" (the files are in static/, served by config.toml)
+st.html("""<div class="pwa"></div><script>
+(function () {
+  var d = window.parent && window.parent.document ? window.parent.document : document;
+  if (d.getElementById("rub-pwa")) return;
+  var add = function (tag, attrs) {
+    var el = d.createElement(tag); el.setAttribute("data-rub", "1");
+    for (var k in attrs) el.setAttribute(k, attrs[k]);
+    d.head.appendChild(el);
+  };
+  add("link", {id: "rub-pwa", rel: "manifest", href: "/app/static/manifest.json"});
+  add("link", {rel: "apple-touch-icon", href: "/app/static/icon-180.png"});
+  add("meta", {name: "apple-mobile-web-app-capable", content: "yes"});
+  add("meta", {name: "mobile-web-app-capable", content: "yes"});
+  add("meta", {name: "apple-mobile-web-app-title", content: "RUB Nexus"});
+  add("meta", {name: "apple-mobile-web-app-status-bar-style", content: "default"});
+  add("meta", {name: "theme-color", content: "#14213d"});
+})();
+</script>""", unsafe_allow_javascript=True)
+
 
 def require_access_code():
     """If secrets.toml has  access_code = "..."  ask for it before showing anything. No code set = open."""
@@ -1067,14 +1198,19 @@ def require_access_code():
 
 require_access_code()
 
-pages = [
-    st.Page(page_overview, title="Overview", icon=":material/insights:", default=True),
-    st.Page(page_match, title="Find collaborators", icon=":material/handshake:", url_path="match"),
-    st.Page(page_explore, title="Explore interests", icon=":material/hub:", url_path="interests"),
-    st.Page(page_passport, title="Networking passport", icon=":material/badge:", url_path="passport"),
-    st.Page(page_skills, title="Skills landscape", icon=":material/stacked_bar_chart:", url_path="skills"),
-    st.Page(page_responses, title="Registrations", icon=":material/schedule:", url_path="registrations"),
-]
+tr = translations.t
+PAGE = {
+    "overview": st.Page(page_overview, title=tr("Overview"), icon=":material/insights:", default=True),
+    "match": st.Page(page_match, title=tr("Find collaborators"), icon=":material/handshake:", url_path="match"),
+    "interests": st.Page(page_explore, title=tr("Explore interests"), icon=":material/hub:", url_path="interests"),
+    "meet": st.Page(page_meet, title=tr("Meet-ups"), icon=":material/event_available:", url_path="meetups"),
+    "board": st.Page(page_board, title=tr("Collaboration board"), icon=":material/campaign:", url_path="board"),
+    "passport": st.Page(page_passport, title=tr("Networking passport"), icon=":material/badge:", url_path="passport"),
+    "space": st.Page(page_myspace, title=tr("My space"), icon=":material/person:", url_path="myspace"),
+    "skills": st.Page(page_skills, title=tr("Skills landscape"), icon=":material/stacked_bar_chart:", url_path="skills"),
+    "registrations": st.Page(page_responses, title=tr("Registrations"), icon=":material/schedule:", url_path="registrations"),
+}
+pages = list(PAGE.values())
 nav = st.navigation(pages, position="hidden")
 
 with st.sidebar:
@@ -1085,41 +1221,19 @@ with st.sidebar:
          '<div class="brand-sub">Annual Faculty Meet 2027 · Sherubtse College</div>')
     for page in pages:
         st.page_link(page)
+    st.radio("Language / སྐད་ཡིག", translations.LANGUAGES, key="lang", horizontal=True)
 
-    # ---- data source
-    html('<div class="side-head">Data</div>')
-    sources = (["Google Sheet (live)"] if data.sheet_configured() else []) + ["Synthetic sample"]
-    default = 0 if sources[0] == "Google Sheet (live)" or data.sample_path() is None else sources.index("Synthetic sample")
-    source = st.radio("Data source", sources, index=default, key="source", label_visibility="collapsed")
-    uploaded = None
-    if source == "Google Sheet (live)" and st.button("Refresh now", icon=":material/refresh:", width="stretch"):
-        data.read_sheet.clear()
 
 problem = None
+source = "Google Sheet (live)" if data.sheet_configured() else "Local file"      # chosen by the settings, not by users
 try:
-    df_all, info = data.load(source, uploaded)
+    df_all, info = data.load(source)
 except data.DataProblem as e:
     df_all, info, problem = None, e.info, str(e)
 except Exception as e:                                         # noqa: BLE001 — show any loading problem
     df_all, info = None, None
     tip = data.SHEET_TIPS.get(type(e).__name__, "") if source == "Google Sheet (live)" else ""
     problem = f"**{type(e).__name__}:** {e}" + (f"\n\n{tip}" if tip else "")
-
-with st.sidebar:
-    if info and "fetched" in info:
-        html(f'<div class="side-note">{escape(info["label"])}<br>Updated {info["fetched"]:%d %b, %H:%M} · '
-             f'refreshes every {data.SHEET_REFRESH_SECONDS // 60} min</div>')
-    if info and info.get("removed"):
-        html(f'<div class="side-note">{info["removed"]} blank, cancelled or repeat registration(s) '
-             f'left out (latest per email kept).</div>')
-    if info:
-        with st.expander("Column matching"):
-            st.caption("Export headings matched to dashboard fields.")
-            st.dataframe(pd.DataFrame({"Field": list(info["mapping"].values()),
-                                       "Heading": [h if len(h) < 50 else h[:48] + "…" for h in info["mapping"]]}),
-                         hide_index=True, width="stretch")
-            if info["missing_optional"]:
-                st.caption("Not found (charts for these stay empty): " + ", ".join(info["missing_optional"]))
 
 if df_all is None:
     if problem:
@@ -1140,7 +1254,7 @@ def clear_filters():
 
 # ---- filters (Overview, Skills and Responses; matching always uses everyone who consented)
 with st.sidebar:
-    if nav.url_path not in ("match", "interests", "passport"):
+    if nav.url_path not in ("match", "interests", "passport", "meetups", "board", "myspace"):
         html('<div class="side-head">Filters</div>')
         f = {
             "institution": st.multiselect("College", sorted(df_all["institution"].unique()), key="f_college",
@@ -1169,9 +1283,8 @@ for column, chosen in f.items():
         filtered = filtered[filtered[column].isin(chosen)]
 
 with st.container(key="mobile_nav"):
-    for page, label in zip(pages, ("Overview", "Collaborators", "Interests", "Passport", "Skills", "Registrations"),
-                           strict=True):
-        st.page_link(page, label=label)
+    for page, label in zip(pages, translations.SHORT_LABELS, strict=True):
+        st.page_link(page, label=tr(label))
 
 st.session_state["df_all"] = df_all
 st.session_state["df_filtered"] = filtered.reset_index(drop=True)

@@ -4,6 +4,7 @@ Both take a plain table (pandas DataFrame of text columns) and return the file a
 """
 from datetime import datetime
 from io import BytesIO
+from numbers import Number
 from xml.sax.saxutils import escape
 
 import pandas as pd
@@ -22,6 +23,13 @@ CREAM = "f4f2ed"
 EVENT = "Annual Faculty Meet 2027"
 
 
+def _cell(value):
+    """Numbers stay numbers (so Excel can sort them); everything else becomes text."""
+    if isinstance(value, Number) and not isinstance(value, bool) and not pd.isna(value):
+        return value.item() if hasattr(value, "item") else value
+    return _text(value)
+
+
 def _text(value):
     return "" if value is None or (not isinstance(value, str) and pd.isna(value)) else str(value)
 
@@ -29,13 +37,25 @@ def _text(value):
 # ---------------------------------------------------------------- Excel
 def to_xlsx(table, sheet="Contacts", notes=False):
     """One sheet, header row frozen and filterable. notes=True adds an empty 'My notes' column."""
+    return to_xlsx_sheets({sheet: table}, notes=notes)
+
+
+def to_xlsx_sheets(tables, notes=False):
+    """A workbook with one styled sheet per entry of {sheet name: table}."""
     wb = Workbook()
-    ws = wb.active
-    ws.title = sheet[:31]
+    wb.remove(wb.active)
+    for sheet, table in tables.items():
+        _fill_sheet(wb.create_sheet(sheet[:31]), table, notes)
+    out = BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
+
+def _fill_sheet(ws, table, notes):
     headers = list(table.columns) + (["My notes"] if notes else [])
     ws.append(headers)
     for row in table.itertuples(index=False):
-        ws.append([_text(v) for v in row] + ([""] if notes else []))
+        ws.append([_cell(v) for v in row] + ([""] if notes else []))
 
     head_font = Font(name="Arial", size=11, bold=True, color="FFFFFF")
     head_fill = PatternFill("solid", fgColor=NAVY)
@@ -66,10 +86,6 @@ def to_xlsx(table, sheet="Contacts", notes=False):
     ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
     ws.sheet_properties.pageSetUpPr.fitToPage = True
     ws.print_title_rows = "1:1"
-
-    out = BytesIO()
-    wb.save(out)
-    return out.getvalue()
 
 
 # ---------------------------------------------------------------- PDF

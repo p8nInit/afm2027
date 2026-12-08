@@ -21,7 +21,7 @@ import matching
 from cleaning import clean, match_report
 
 HERE = Path(__file__).parent
-SAMPLE_FILES = ["AFM_2027_simulated_participants_600.csv"]
+SAMPLE_FILES = ["registrations.csv", "AFM_2027_simulated_participants_600.csv"]   # first one found is used
 SHEET_REFRESH_SECONDS = 300
 
 
@@ -121,18 +121,15 @@ def fingerprint(raw):
     return str(pd.util.hash_pandas_object(raw, index=False).sum())
 
 
-def load(source, uploaded=None):
+def load(source):
     """Returns (clean df, info dict). Raises with a friendly message on failure."""
     info = {"source": source}
     if source == "Google Sheet (live)":
         raw, info["label"], info["fetched"] = read_sheet()
-    elif source == "Upload CSV":
-        raw = read_csv(uploaded.getvalue())
-        info["label"] = uploaded.name
     else:
         path = sample_path()
         if path is None:
-            raise FileNotFoundError(f"Sample file not found — put {SAMPLE_FILES[0]} next to app.py.")
+            raise FileNotFoundError("Registration file not found: put registrations.csv next to app.py, or connect the Google Sheet.")
         raw = read_csv(path.read_bytes())
         info["label"] = path.name
 

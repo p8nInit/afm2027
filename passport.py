@@ -200,12 +200,26 @@ def read_qr(image_bytes):
     attempts.append(cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 31, 10))
     detectors = [cv2.QRCodeDetectorAruco()] if hasattr(cv2, "QRCodeDetectorAruco") else []
     detectors.append(cv2.QRCodeDetector())
-    for detector in detectors:
-        for attempt in attempts:
-            try:
-                text, _, _ = detector.detectAndDecode(attempt)
-            except cv2.error:
-                continue
-            if text:
-                return text
-    return ""
+
+    def decode(candidates):
+        for detector in detectors:
+            for attempt in candidates:
+                try:
+                    text, _, _ = detector.detectAndDecode(attempt)
+                except cv2.error:
+                    continue
+                if text:
+                    return text
+        return ""
+
+    found = decode(attempts)
+    if found:
+        return found
+    # A small or far-away code: look at overlapping quarters of the picture, enlarged (only when the first pass failed)
+    h, w = gray.shape
+    tiles = []
+    for y in (0, h // 4):
+        for x in (0, w // 4):
+            part = gray[y:y + h * 3 // 4, x:x + w * 3 // 4]
+            tiles.append(cv2.resize(part, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC))
+    return decode(tiles + [cv2.resize(gray, None, fx=3.0, fy=3.0, interpolation=cv2.INTER_CUBIC)])

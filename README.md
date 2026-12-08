@@ -1,8 +1,3 @@
-# RUB Faculty Connect — AFM 2027 Dashboard
-
-A dashboard for the Annual Faculty Meet (AFM) 2027 at Sherubtse College, Royal University of Bhutan. It supports participant registration data exploration, faculty networking, collaborator matching, interest discovery, and networking passport activities.
-
-## Run it
 # RUB Faculty Connect — AFM 2027 dashboard (registration data)
 
 ## Run it
@@ -17,24 +12,51 @@ After editing code, press **R** in the browser to reload.
 
 ## Pages
 - **Overview** – who registered
-- **Find collaborators** – for attendees:
-  - *Match me*: pick your name, get 2-10 colleagues with the reasons, a **Mutual** badge, and one-click **Email / WhatsApp** introductions with a polite message already written
-  - *Find an expert*: pick a skill (e.g. Grant writing) and see who offers it, most experienced first
-  - *My shortlist*: save people with ☆ and download their contacts as **Excel or PDF** (with a notes column; kept only while the page is open)
-  - *Directory*: searchable, filter by college, participant type and programme role (speakers, panelists...)
-- **Explore interests** – *Browse by interest* (who lists it, what goes with it), *Search a topic*, *Interest map*
-- **Networking passport** – every person has a **QR code** (and a short code under it as a backup). Two colleagues meet and one scans
-  the other's QR: **both** passports get a stamp. Download the passport sheet (stamps + badges) as **PDF or JPEG**. A page of college stamps, badges (Skill swap, Interest twin, Across fields,
-  Speaker spotter...) and a level (Newcomer → Ambassador). Stamps are saved as pairs of registration IDs (no names) in
-  `passport.db`, or in a Google Sheet tab if `[passport] sheet_id` is set.
-- **Skills landscape** – supply vs demand, offers, activities by college
-- **Registrations** – when people registered
+- **Find collaborators** – *Match me* (reasons, **Mutual** badge, ready-written **Email / WhatsApp** intros, **Request meet-up**),
+  *Find an expert*, *My shortlist* (Excel, PDF or **Save to phone**), *Directory*
+- **Explore interests** – *Browse by interest*, *Search a topic*, *Interest map*
+- **Meet-ups** – *Meet-up requests* (ask a colleague for a time and place; they accept or decline; contact details show once accepted)
+  and *Topic tables* (small groups around a topic, with seats; tables that suit your interests come first)
+- **Collaboration board** – post "looking for a co-author", "need a method", "offering expertise" or a call for collaborators;
+  colleagues reply with one tap and the author sees their name and contact details. *Mentors* lists senior colleagues who offer
+  research mentorship, closest to your interests first.
+- **Networking passport** – *My passport* (QR code, stamps, badges, level, PDF/JPEG sheet), *Bingo* (3 x 3 card),
+  *Leaderboard* (colleges, plus individuals who opt in)
+- **My space** – every person you met, saved or agreed to meet, with a private **note and follow-up tag**; **Save to phone**
+  (.vcf), Excel, PDF and email; your **research profile** (current project, ORCID, Google Scholar), **people you may have missed**,
+  **feedback**, and the **language** switch (English / Dzongkha menus)
+- **Skills landscape**, **Registrations** – the overview charts
 
-Sidebar filters apply to Overview, Skills and Registrations. The two attendee pages always use everyone in the directory pool.
+Pick your name once; every page remembers it for the visit. Sidebar filters apply to Overview, Skills and Registrations.
 
-## Data sources (sidebar)
-- **Synthetic sample** – `AFM_2027_simulated_participants_600.csv` in this folder (simulated data)
-- **Google Sheet (live)** – appears once `.streamlit/secrets.toml` exists (`python3 make_secrets.py KEY.json "SHEET_URL" "tab name"`)
+## Where the registration data comes from
+Nothing to choose in the app. It reads the **Google Sheet** when `.streamlit/secrets.toml` has one
+(`python3 make_secrets.py KEY.json "SHEET_URL" "tab name"`), otherwise a CSV next to `app.py`: **`registrations.csv`** if it exists,
+else the simulated sample. For the real data, put the export next to `app.py` named `registrations.csv`. It is in `.gitignore`
+so real names are not pushed to GitHub by accident; for Streamlit Cloud use the Google Sheet.
+
+## Where meet-ups, notes, tables and posts are kept
+Same place as passport stamps: a Google Sheet when `[passport] sheet_id` is set (a tab called `events`, made automatically; the
+service account needs **Editor** access), otherwise `social.db` next to `app.py`. **On Streamlit Community Cloud use the Sheet:**
+a local file is wiped whenever the app restarts. Organisers can read the Sheet, so tell participants that notes are private to
+other participants but not to the organisers.
+
+## After the meet
+Run `python3 send_followups.py --dry-run` (then without `--dry-run`) on your own computer a few days later: everyone who met, saved or
+agreed to meet someone gets an email with their contacts and notes (Excel + PDF). `--only me@rub.edu.bt` sends just one, to preview.
+Feedback is in the `events` tab (rows where `kind` is `feedback`).
+
+## Awards list (admin only)
+`python3 export_leaderboard.py` (on your own computer, not in the app) writes `afm2027_awards.xlsx` and `.pdf`: top connectors, top badge
+earners, most colleges met, top 3 per college and everyone ranked. It ranks everyone who agreed to share their profile, and flags
+people with many stamps less than a minute apart in a "Check before awarding" column. Options: `--top 20`, `--out name`.
+
+## Add to Home Screen
+`static/` holds the icon and `manifest.json` (served because `.streamlit/config.toml` sets `enableStaticServing`). iPhone: Safari
+Share, then Add to Home Screen. Android: Chrome menu, then Add to Home screen / Install app.
+
+## Dzongkha menus
+`translations.py` holds the menu names. The Dzongkha is a **draft: please have a Dzongkha speaker check it** before the meet.
 
 ## How the registration columns are used
 | Dashboard field | Export column |
@@ -73,9 +95,9 @@ stamp without really meeting. Fine for fun and recognition; organisers should ch
 before giving prizes. Wrong codes are limited to 10 per browser session per hour.
 
 ## Emailing the saved contacts (optional)
-Participants can email their shortlist (Excel + PDF) to themselves. It appears under **My shortlist → Email this list to me**
+Participants can email their contacts (Excel + PDF) to themselves. It appears under **My space → My contacts** and **My shortlist**
 once an `[email]` section exists in `.streamlit/secrets.toml` (copy `.streamlit/secrets.toml.example` and edit it).
-- The list is sent only to an address on the registration list, prefilled when the person picked their name on *Match me*.
+- The list is sent only to an address on the registration list, prefilled with the name they picked.
 - Limits: 3 emails per address per hour, 10 per browser session per hour.
 - Use a dedicated sender mailbox and an **app password** (Gmail: Google Account → Security → 2-Step Verification → App passwords).
 - Check your settings before the event:  `python3 test_email.py your.address@rub.edu.bt`

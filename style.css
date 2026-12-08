@@ -171,7 +171,7 @@ input, textarea, [data-baseweb="select"] input, [data-baseweb="select"] div { fo
 
     /* menu row: scrolls sideways, one pill per page */
     .st-key-mobile_nav { display: flex; flex-direction: row; flex-wrap: nowrap; gap: 0.4rem; overflow-x: auto;
-                         margin: 0 0 0.9rem 0; padding: 0 0 0.3rem 0;
+                         margin: 0 0 0.9rem 0; padding: 3px 0 0.3rem 0;
                          -webkit-overflow-scrolling: touch; scrollbar-width: none; }
     .st-key-mobile_nav::-webkit-scrollbar { display: none; }
     .st-key-mobile_nav > div { flex: 0 0 auto; width: auto !important; }
@@ -227,4 +227,30 @@ input, textarea, [data-baseweb="select"] input, [data-baseweb="select"] div { fo
     .slider { gap: 10px; margin-right: -0.9rem; padding-right: 0.9rem; }   /* the next item peeks in: it can be swiped */
     .slider .stamp { width: 150px; }
     .slider .bdg { width: 235px; }
+}
+
+/* ---------- meet-ups, board, bingo (added with the networking features) ---------- */
+.req { border-top: 1px solid #efece5; padding: 0.7rem 0 0.3rem 0; margin-top: 0.4rem; }
+.req:first-child { border-top: none; margin-top: 0; }
+.when { color: #9ca3af; font-size: 0.78rem; margin-left: 6px; }
+.status { margin-left: 6px; font-size: 0.78rem; color: #6b7280; font-weight: 600; }
+.bingo { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 4px 0 8px 0; }
+.sq { border: 1px solid #e8e4dc; border-radius: 14px; padding: 0.7rem 0.65rem; font-size: 0.86rem; line-height: 1.3;
+      color: #6b7280; background: #fff; min-height: 88px; display: flex; flex-direction: column; gap: 6px; }
+.sq span { font-size: 1.15rem; line-height: 1; color: #cbd5e1; }
+.sq.on { background: #e9f7f0; border-color: #1baf7a; color: #14213d; }
+.sq.on span { color: #1baf7a; }
+.sq.free { border-style: dashed; }
+div[data-testid="stElementContainer"]:has(.pwa) { display: none; }
+@media (max-width: 640px) {
+    .bingo { gap: 7px; }
+    .sq { font-size: 0.76rem; padding: 0.55rem 0.5rem; min-height: 96px; border-radius: 12px; }
+}
+
+/* ---------- bigger camera view for scanning QR codes ---------- */
+.st-key-scan_area [data-testid="stCameraInput"] { max-width: 820px; margin: 0 auto; }
+.st-key-scan_area [data-testid="stCameraInput"] video,
+.st-key-scan_area [data-testid="stCameraInput"] img { width: 100%; border-radius: 14px; }
+@media (max-width: 640px) {
+    .st-key-scan_area { margin-left: -0.4rem; margin-right: -0.4rem; }
 }
